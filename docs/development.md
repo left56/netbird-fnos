@@ -25,8 +25,8 @@ conflicting destination stops the API so neither copy is lost. Review any such
 files manually before retrying. Socket access and migration still need validation
 on an actual fnOS installation with its package user and filesystem.
 
-Build separately with `make VERSION=0.3.3 TARGET_ARCH=x86_64 fpk` and
-`make VERSION=0.3.3 TARGET_ARCH=arm64 fpk`. The resulting files are placed in
+Build separately with `make VERSION=0.3.4 TARGET_ARCH=x86_64 fpk` and
+`make VERSION=0.3.4 TARGET_ARCH=arm64 fpk`. The resulting files are placed in
 `dist/` with architecture-specific names. Builds use an isolated staging tree,
 set the manifest platform and cross-compile the API for Linux. The official
 client archive is pinned and SHA256-verified. On Linux, arm64 client execution
