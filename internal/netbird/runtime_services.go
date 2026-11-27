@@ -84,12 +84,17 @@ func (s *StatusService) Get(ctx context.Context) (RuntimeStatus, error) {
 		}
 	}
 	networks, _ := s.client.Networks(ctx)
-	online, direct := 0, 0
+	online, direct, enabled := 0, 0, 0
+	for _, n := range networks {
+		if n.Selected {
+			enabled++
+		}
+	}
 	for _, v := range p.Peers {
 		if v.Connected {
 			online++
 		}
-		if v.Direct {
+		if v.Connected && v.Direct {
 			direct++
 		}
 	}
@@ -101,7 +106,7 @@ func (s *StatusService) Get(ctx context.Context) (RuntimeStatus, error) {
 		Connection: RuntimeConnection{Connected: p.Connected, Management: p.Management, Signal: p.Signal, Relay: online-direct > 0},
 		Profile:    RuntimeProfile{ID: active.ID, Name: active.Name, Source: "cli"},
 		Device:     RuntimeDevice{Hostname: p.Hostname, NetBirdIP: p.IP, PublicKey: p.PublicKey, Interface: p.Interface},
-		Statistics: RuntimeStatistics{PeerCount: len(p.Peers), OnlinePeers: online, DirectPeers: direct, RelayPeers: online - direct, EnabledNetworks: len(networks)},
+		Statistics: RuntimeStatistics{PeerCount: len(p.Peers), OnlinePeers: online, DirectPeers: direct, RelayPeers: online - direct, EnabledNetworks: enabled},
 		Versions:   RuntimeVersions{Wrapper: s.wrapper, NetBird: b.Version, Source: b.Source},
 	}, nil
 }

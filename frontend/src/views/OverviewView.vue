@@ -14,9 +14,10 @@ const connected = computed(() => !!status.value?.connection?.connected);
 const recentPeers = computed(() => peers.value.filter((peer) => peer.connected).slice(0, 6));
 async function refresh() {
   try {
-    const [nextStatus, nextPeers] = await Promise.all([api<any>("/api/status"), api<any[]>("/api/peers")]);
-    status.value = nextStatus; peers.value = nextPeers; error.value = "";
-  } catch { error.value = "无法读取 NetBird 运行状态。"; }
+    status.value = await api<any>("/api/status");
+    try { peers.value = await api<any[]>("/api/peers"); error.value = ""; }
+    catch { peers.value = []; error.value = "无法读取 Peer 列表。"; }
+  } catch { status.value = undefined; peers.value = []; error.value = "无法读取 NetBird 运行状态。"; }
 }
 async function toggle() {
   try { await api(connected.value ? "/api/disconnect" : "/api/connect", json({})); await refresh(); }
@@ -27,7 +28,7 @@ onBeforeUnmount(() => { if (timer) window.clearInterval(timer); });
 </script>
 <template>
   <FnPageHeader title="概览" description="连接状态与对等节点">
-    <template #default><FnButton @click="refresh">刷新</FnButton><FnButton variant="primary" @click="toggle">{{ connected ? "断开连接" : "连接" }}</FnButton></template>
+    <template #default><FnButton @click="refresh">刷新</FnButton><FnButton variant="primary" :disabled="!status" @click="toggle">{{ connected ? "断开连接" : "连接" }}</FnButton></template>
   </FnPageHeader>
   <p v-if="error" class="error">{{ error }}</p>
   <div class="workspace">

@@ -66,14 +66,11 @@ jobs:
       - name: Build FPK
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          NETBIRD_VERSION: 0.75.0
           TARGET_ARCH: ${{ matrix.target_arch }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          sed -i "s/^platform=.*/platform=${{ matrix.manifest_platform }}/" manifest
-          make VERSION=0.3.0 fpk
-          mv netbird-fnos.fpk netbird-fnos-0.3.0-${{ matrix.target_arch }}.fpk
+          make VERSION=0.3.1 fpk
       - uses: actions/upload-artifact@v5
         with:
           name: netbird-fnos-fpk-${{ matrix.target_arch }}
-          path: netbird-fnos-0.3.0-${{ matrix.target_arch }}.fpk
+          path: dist/netbird-fnos-0.3.1-${{ matrix.target_arch }}.fpk

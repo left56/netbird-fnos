@@ -25,7 +25,7 @@ func TestRuntimeServicesReturnStructuredViews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.Connection.Connected || status.Statistics.DirectPeers != 1 || status.Profile.Name != "default" {
+	if !status.Connection.Connected || status.Statistics.DirectPeers != 1 || status.Statistics.EnabledNetworks != 1 || status.Profile.Name != "default" {
 		t.Fatalf("unexpected status: %#v", status)
 	}
 	peers, err := NewPeerService(runtimeFake{}).List(context.Background())

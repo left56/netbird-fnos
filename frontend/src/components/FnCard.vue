@@ -1,12 +1,5 @@
-<template>
-  <section class="card"><slot /></section>
-</template>
-<style scoped>
-.card {
-  background: var(--fn-panel);
-  border: 1px solid var(--fn-border);
-  border-radius: var(--fn-radius);
-  padding: 20px;
-  box-shadow: 0 2px 10px rgb(31 41 55 / 3%);
-}
-</style>
+<script setup lang="ts">
+import { Card } from '../../vendor/fnos-ui/lib/index.js';
+import ReactBridge from './ReactBridge.vue';
+</script>
+<template><ReactBridge :component="Card" has-slot><slot /></ReactBridge></template>

@@ -1,5 +1,9 @@
 # P1: NetBird CLI binary lifecycle
 
+> Superseded: the package now runs only its bundled client; standalone client
+> management APIs are removed. Existing managed files are retained as data but
+> are not selected. The historical decision below describes the former design.
+
 ## Decision
 
 The FPK always ships one architecture-matched official NetBird CLI at

@@ -306,6 +306,10 @@ func NewHandler(logger *slog.Logger, client statusProvider, args ...any) http.Ha
 			profileFailure(w, e)
 			return
 		}
+		if !v.Runtime.Active || v.Runtime.Connected {
+			writeError(w, 409, "Select a disconnected profile before starting SSO")
+			return
+		}
 		session, url, e := sso.Start(r.Context(), v.Config.ManagementURL)
 		if e != nil {
 			writeError(w, 409, "SSO start failed")
@@ -437,179 +441,6 @@ func NewHandler(logger *slog.Logger, client statusProvider, args ...any) http.Ha
 	mux.HandleFunc("GET /api/client", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, response{Status: "ok", Data: manager.Resolve(r.Context())})
 	})
-	mux.HandleFunc("GET /api/client/versions", func(w http.ResponseWriter, r *http.Request) {
-		versions, err := manager.Versions(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "cannot list versions")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: versions})
-	})
-	mux.HandleFunc("POST /api/client/switch", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		var body struct {
-			Version string `json:"version"`
-		}
-		if !decode(w, r, &body) {
-			return
-		}
-		b, err := manager.Switch(r.Context(), body.Version)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "switch rejected")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: b})
-	})
-	mux.HandleFunc("POST /api/client/rollback", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		b, err := manager.Rollback(r.Context())
-		if err != nil {
-			writeError(w, http.StatusConflict, "rollback unavailable")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: b})
-	})
-	mux.HandleFunc("POST /api/client/use-bundled", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		if err := manager.UseBundled(); err != nil {
-			writeError(w, http.StatusInternalServerError, "unable to select bundled client")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: manager.Resolve(r.Context())})
-	})
-	mux.HandleFunc("DELETE /api/client/versions/{version}", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		if err := manager.Delete(r.Context(), r.PathValue("version")); err != nil {
-			writeError(w, http.StatusConflict, "version cannot be deleted")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: map[string]string{"deleted": r.PathValue("version")}})
-	})
-	mux.HandleFunc("POST /api/client/check-update", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		var b struct {
-			Version string `json:"version"`
-			Arch    string `json:"arch"`
-		}
-		if !decode(w, r, &b) {
-			return
-		}
-		value, e := life.Check(r.Context(), b.Version, b.Arch)
-		if e != nil {
-			writeError(w, 400, "official release unavailable")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: value})
-	})
-	mux.HandleFunc("POST /api/client/download", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		var b struct {
-			Version  string `json:"version"`
-			Arch     string `json:"arch"`
-			SourceID string `json:"sourceId"`
-		}
-		if !decode(w, r, &b) {
-			return
-		}
-		value, e := life.Download(r.Context(), b.Version, b.Arch, b.SourceID)
-		if e != nil {
-			writeError(w, 400, "download or checksum validation failed")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: value})
-	})
-	mux.HandleFunc("POST /api/client/upload", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		if e := r.ParseMultipartForm(64 << 20); e != nil {
-			writeError(w, 400, "invalid upload")
-			return
-		}
-		f, h, e := r.FormFile("file")
-		if e != nil {
-			writeError(w, 400, "file required")
-			return
-		}
-		defer f.Close()
-		value, e := life.Upload(r.Context(), h.Filename, f, r.FormValue("allowUnverified") == "true")
-		if e != nil {
-			writeError(w, 400, "upload rejected")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: value})
-	})
-	mux.HandleFunc("GET /api/download-sources", func(w http.ResponseWriter, r *http.Request) {
-		all, e := life.Sources()
-		if e != nil {
-			writeError(w, 500, "cannot read sources")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: all})
-	})
-	mux.HandleFunc("POST /api/download-sources", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		var s netbird.DownloadSource
-		if !decode(w, r, &s) {
-			return
-		}
-		v, e := life.SaveSource(s)
-		if e != nil {
-			writeError(w, 400, "invalid source")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: v})
-	})
-	mux.HandleFunc("PUT /api/download-sources/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		var s netbird.DownloadSource
-		if !decode(w, r, &s) {
-			return
-		}
-		s.ID = r.PathValue("id")
-		v, e := life.SaveSource(s)
-		if e != nil {
-			writeError(w, 400, "invalid source")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: v})
-	})
-	mux.HandleFunc("DELETE /api/download-sources/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		if e := life.DeleteSource(r.PathValue("id")); e != nil {
-			writeError(w, 404, "source not found")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: map[string]string{"deleted": r.PathValue("id")}})
-	})
-	mux.HandleFunc("POST /api/download-sources/{id}/test", func(w http.ResponseWriter, r *http.Request) {
-		if !admin(w, r) {
-			return
-		}
-		if e := life.TestSource(r.Context(), r.PathValue("id")); e != nil {
-			writeError(w, 400, "source test failed")
-			return
-		}
-		writeJSON(w, response{Status: "ok", Data: map[string]bool{"reachable": true}})
-	})
 	return logging(logger, mux)
 }
 
@@ -666,14 +497,13 @@ func (r fileLogReader) Latest() ([]string, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if errors.Is(err, os.ErrPermission) {
-			continue
-		}
 		if err != nil {
 			return nil, err
 		}
 		read = true
-		all = append(all, strings.Split(string(data), "\n")...)
+		if len(data) > 0 {
+			all = append(all, strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")...)
+		}
 	}
 	if !read {
 		return nil, os.ErrNotExist
@@ -766,6 +596,8 @@ func writeProfileError(w http.ResponseWriter, status int, code, message string) 
 }
 func profileFailure(w http.ResponseWriter, e error) {
 	switch {
+	case errors.Is(e, netbird.ErrProfilesUnavailable):
+		writeProfileError(w, http.StatusServiceUnavailable, "PROFILE_DAEMON_UNAVAILABLE", "无法读取 Profile：NetBird 服务不可用，请检查服务状态后重试。")
 	case errors.Is(e, os.ErrNotExist):
 		writeProfileError(w, 404, "PROFILE_NOT_FOUND", "Profile 不存在")
 	case strings.Contains(e.Error(), "already exists"):

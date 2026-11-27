@@ -6,13 +6,14 @@ api_group="netbird-fnos"
 pid_file="${TRIM_PKGVAR:?}/netbird-fnos-api.pid"
 api_socket_dir="${TRIM_APPDEST:?}/run"
 socket_path="${api_socket_dir}/app.sock"
-log_file="${TRIM_PKGVAR}/netbird-fnos-api.log"
+log_dir="${TRIM_PKGVAR}/logs"
+log_file="${log_dir}/netbird-fnos-api.log"
 daemon_dir="${TRIM_PKGVAR}/netbird"
 daemon_pid_file="${daemon_dir}/daemon.pid"
 daemon_socket="${daemon_dir}/daemon.sock"
 daemon_json_socket="${daemon_dir}/daemon-http.sock"
-daemon_log="${daemon_dir}/daemon.log"
-daemon_bootstrap_log="${daemon_dir}/daemon-bootstrap.log"
+daemon_log="${log_dir}/daemon.log"
+daemon_bootstrap_log="${log_dir}/daemon-bootstrap.log"
 daemon_config="${daemon_dir}/config.json"
 
 write_error() { printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"; }
@@ -23,9 +24,27 @@ require_api_user() {
   fi
 }
 prepare_api_runtime() {
-  mkdir -p "$api_socket_dir" "${daemon_dir}/profiles"
-  chown "$api_user:$api_group" "$api_socket_dir" "${daemon_dir}/profiles"
-  chmod 0750 "$api_socket_dir" "${daemon_dir}/profiles"
+  mkdir -p "$api_socket_dir" "$daemon_dir"
+  mkdir -p "${daemon_dir}/profiles" "${TRIM_PKGVAR}/profile-settings"
+  chown "$api_user:$api_group" "$api_socket_dir"
+  chmod 0750 "$api_socket_dir"
+  # The API must traverse the daemon directory to reach its sockets. Keep
+  # daemon state and credentials private to root; group gets traversal only.
+  chown "root:$api_group" "$daemon_dir"
+  chmod 0710 "$daemon_dir"
+  chown "$api_user:$api_group" "${daemon_dir}/profiles"
+  chmod 0750 "${daemon_dir}/profiles"
+  chown "$api_user:$api_group" "${TRIM_PKGVAR}/profile-settings"
+  chmod 0700 "${TRIM_PKGVAR}/profile-settings"
+  # Root writes these logs; the unprivileged API needs read-only access.
+  mkdir -p "$log_dir"
+  chown "root:$api_group" "$log_dir"
+  # New files created by NetBird's rotating logger inherit the API group,
+  # including during the interval before the logger restores old ownership.
+  chmod 2750 "$log_dir"
+  touch "$log_file" "$daemon_log" "$daemon_bootstrap_log"
+  chown "root:$api_group" "$log_file" "$daemon_log" "$daemon_bootstrap_log"
+  chmod 0640 "$log_file" "$daemon_log" "$daemon_bootstrap_log"
 }
 is_running() {
   [ -f "$pid_file" ] || return 1
@@ -38,7 +57,12 @@ daemon_running() {
   kill -0 "$daemon_pid" 2>/dev/null
 }
 start_daemon() {
-  if daemon_running; then return 0; fi
+  if daemon_running; then
+    [ -S "$daemon_socket" ] && [ -S "$daemon_json_socket" ] || return 1
+    chown "$api_user:$api_group" "$daemon_socket" "$daemon_json_socket"
+    chmod 0600 "$daemon_socket" "$daemon_json_socket"
+    return 0
+  fi
   mkdir -p "$daemon_dir"
   rm -f "$daemon_pid_file" "$daemon_socket" "$daemon_json_socket"
   {
@@ -48,7 +72,9 @@ start_daemon() {
   } >"$daemon_bootstrap_log"
   # Keep process-launch diagnostics separate from NetBird's own log file. This
   # captures loader and permission failures without concurrent writers (SC2094).
-  NB_STATE_DIR="$daemon_dir" nohup "${TRIM_APPDEST}/bin/netbird" service run --daemon-addr "unix://${daemon_socket}" --enable-json-socket --json-socket "unix://${daemon_json_socket}" --config "$daemon_config" --log-file "$daemon_log" >>"$daemon_bootstrap_log" 2>&1 &
+  # This daemon is private to the package API. Allow that identified caller to
+  # use legacy root-owned profiles without changing their recorded owners.
+  NB_DISABLE_PROFILE_OWNERSHIP=true NB_STATE_DIR="$daemon_dir" nohup "${TRIM_APPDEST}/bin/netbird" service run --allow-group "$api_group" --daemon-addr "unix://${daemon_socket}" --enable-json-socket --json-socket "unix://${daemon_json_socket}" --config "$daemon_config" --log-file "$daemon_log" >>"$daemon_bootstrap_log" 2>&1 &
   echo "$!" > "$daemon_pid_file"
   attempts=0
   while { [ ! -S "$daemon_socket" ] || [ ! -S "$daemon_json_socket" ]; } && daemon_running && [ "$attempts" -lt 10 ]; do sleep 1; attempts=$((attempts + 1)); done
@@ -82,6 +108,7 @@ case "${1:-}" in
     # value is interpolated into this privilege transition.
     # shellcheck disable=SC2016 # $@ is expanded by the fixed child shell.
     nohup su -s /bin/sh "$api_user" -c 'exec "$@"' sh env \
+      TRIM_PKGVAR="$TRIM_PKGVAR" \
       NB_FNOS_SOCKET="$socket_path" \
       NB_FNOS_DAEMON_ADDR="unix://${daemon_socket}" \
       NB_FNOS_DAEMON_JSON_ADDR="unix://${daemon_json_socket}" \

@@ -32,7 +32,7 @@ func elfFile(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
-func TestResolveManagedThenBundledFallback(t *testing.T) {
+func TestResolveUsesBundledEvenWithLegacySelection(t *testing.T) {
 	root := t.TempDir()
 	app := t.TempDir()
 	bundled := filepath.Join(app, "bin", "netbird")
@@ -46,7 +46,7 @@ func TestResolveManagedThenBundledFallback(t *testing.T) {
 	if err := m.atomicLink("current", managed); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.Resolve(context.Background()).Source; got != Managed {
+	if got := m.Resolve(context.Background()).Source; got != Bundled {
 		t.Fatalf("got %s", got)
 	}
 	if err := os.Remove(managed); err != nil {

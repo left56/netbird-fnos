@@ -4,7 +4,7 @@ set -u
 # Stop both package processes before fnOS removes TRIM_PKGVAR. NetBird state is
 # package data and is deliberately removed only after this hook succeeds.
 pid_file="${TRIM_PKGVAR:?}/netbird-fnos-api.pid"
-socket_path="${TRIM_APPDEST:?}/app.sock"
+socket_path="${TRIM_APPDEST:?}/run/app.sock"
 daemon_dir="${TRIM_PKGVAR}/netbird"
 daemon_pid_file="${daemon_dir}/daemon.pid"
 daemon_socket="${daemon_dir}/daemon.sock"

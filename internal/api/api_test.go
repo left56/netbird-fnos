@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -94,6 +95,40 @@ func TestLogReaderIncludesDaemonLog(t *testing.T) {
 	}
 }
 
+func TestLogReaderEmptyFiles(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "empty.log")
+	mustWrite(t, file, "")
+	lines, err := NewLogReader(file).Latest()
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("empty log returned %#v, %v", lines, err)
+	}
+}
+
+func TestLogsEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "daemon.log")
+	mustWrite(t, file, "daemon started\ntoken=secret\n")
+	for _, tc := range []struct {
+		name     string
+		reader   logReader
+		status   int
+		contains string
+	}{
+		{"readable", NewLogReader(filepath.Join(dir, "missing.log"), file), http.StatusOK, "daemon started"},
+		{"read error", NewLogReader(file, dir), http.StatusServiceUnavailable, "logs unavailable"},
+		{"missing", NewLogReader(filepath.Join(dir, "missing.log")), http.StatusServiceUnavailable, "logs unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := NewHandler(testLogger(), fakeStatus{}, nil, nil, nil, nil, nil, nil, tc.reader, BuildInfo{})
+			r := httptest.NewRecorder()
+			h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/api/logs/latest", nil))
+			if r.Code != tc.status || !strings.Contains(r.Body.String(), tc.contains) || strings.Contains(r.Body.String(), "secret") {
+				t.Fatalf("status=%d body=%s", r.Code, r.Body.String())
+			}
+		})
+	}
+}
+
 func TestStaticFilesThroughGateway(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, filepath.Join(root, "index.html"), "<!doctype html><div id=app></div>")
@@ -172,3 +207,53 @@ func mustWrite(t *testing.T, filename, contents string) {
 }
 
 func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func TestRemovedClientManagementEndpoints(t *testing.T) {
+	h := NewHandler(testLogger(), fakeStatus{}, BuildInfo{})
+	for _, route := range []struct{ method, path string }{
+		{"GET", "/api/client/versions"}, {"POST", "/api/client/switch"},
+		{"POST", "/api/client/rollback"}, {"POST", "/api/client/use-bundled"},
+		{"DELETE", "/api/client/versions/1"}, {"POST", "/api/client/check-update"},
+		{"POST", "/api/client/download"}, {"POST", "/api/client/upload"},
+		{"GET", "/api/download-sources"}, {"POST", "/api/download-sources"},
+		{"PUT", "/api/download-sources/1"}, {"DELETE", "/api/download-sources/1"},
+		{"POST", "/api/download-sources/1/test"},
+	} {
+		r := httptest.NewRecorder()
+		req := httptest.NewRequest(route.method, route.path, nil)
+		req.Header.Set("X-Trim-Isadmin", "true")
+		h.ServeHTTP(r, req)
+		if r.Code != http.StatusNotFound {
+			t.Errorf("%s %s: got %d", route.method, route.path, r.Code)
+		}
+	}
+}
+
+func TestProfileDaemonFailureIsSafeAndDiagnostic(t *testing.T) {
+	r := httptest.NewRecorder()
+	profileFailure(r, netbird.ErrProfilesUnavailable)
+	if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "PROFILE_DAEMON_UNAVAILABLE") {
+		t.Fatalf("unexpected response: %d %s", r.Code, r.Body.String())
+	}
+	if strings.Contains(r.Body.String(), "secret") {
+		t.Fatal("credential leaked")
+	}
+}
+
+type failingProfileCLI struct{ netbird.ProfileCLI }
+
+func (failingProfileCLI) Profiles(context.Context) ([]netbird.Profile, error) {
+	return nil, errors.New("invalid setup_key=secret-token")
+}
+
+func TestProfileEndpointsDoNotLeakDaemonErrors(t *testing.T) {
+	svc := netbird.NewProfileService(failingProfileCLI{}, netbird.NewProfileConfigStore(t.TempDir()))
+	h := NewHandler(testLogger(), fakeStatus{}, nil, nil, svc, BuildInfo{})
+	for _, path := range []string{"/api/profiles", "/api/profiles/default", "/api/profiles/other"} {
+		r := httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest(http.MethodGet, path, nil))
+		if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "PROFILE_DAEMON_UNAVAILABLE") || strings.Contains(r.Body.String(), "secret-token") || strings.Contains(r.Body.String(), "setup_key") {
+			t.Fatalf("%s: %d %s", path, r.Code, r.Body.String())
+		}
+	}
+}

@@ -1,36 +1,8 @@
 <script setup lang="ts">
-defineProps<{
-  modelValue?: string;
-  placeholder?: string;
-  type?: string;
-  disabled?: boolean;
-}>();
-defineEmits(["update:modelValue"]);
+import { Input } from '../../vendor/fnos-ui/lib/index.js';
+import ReactBridge from './ReactBridge.vue';
+defineProps<{ modelValue?: string; placeholder?: string; type?: string; disabled?: boolean }>();
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+function change(event: { target: HTMLInputElement }) { emit('update:modelValue', event.target.value); }
 </script>
-<template>
-  <input
-    class="input"
-    :type="type || 'text'"
-    :placeholder="placeholder"
-    :disabled="disabled"
-    :value="modelValue"
-    @input="
-      $emit('update:modelValue', ($event.target as HTMLInputElement).value)
-    "
-  />
-</template>
-<style scoped>
-.input {
-  width: 100%;
-  height: var(--fn-control);
-  padding: 0 11px;
-  border: 1px solid var(--fn-border);
-  border-radius: 9px;
-  background: #fff;
-  outline: none;
-}
-.input:focus {
-  border-color: var(--fn-primary);
-  box-shadow: 0 0 0 3px #e8f1ff;
-}
-</style>
+<template><ReactBridge :component="Input" :react-props="{ value: modelValue ?? '', placeholder, type: type || 'text', disabled, onChange: change }" /></template>

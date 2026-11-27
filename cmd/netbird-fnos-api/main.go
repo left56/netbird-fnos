@@ -32,19 +32,23 @@ func main() {
 	}
 
 	manager := netbird.NewBinaryManager(cfg.PackageVar, cfg.AppDest, netbird.ExecRunner{}, cfg.CommandTimeout)
-	lifecycle := netbird.NewLifecycle(manager, cfg.PackageVar)
 	client, err := netbird.NewDaemonJSONClient(cfg.DaemonJSONAddr, cfg.CommandTimeout)
 	if err != nil {
 		logger.Error("invalid NetBird daemon JSON socket", "error", err)
 		os.Exit(1)
 	}
-	profiles := netbird.NewProfileService(client, netbird.NewProfileConfigStore(cfg.PackageVar))
+	profileStore := netbird.NewProfileConfigStore(cfg.PackageVar)
+	if err := profileStore.MigrateLegacySettings(cfg.PackageVar); err != nil {
+		logger.Error("cannot migrate profile settings", "error", err)
+		os.Exit(1)
+	}
+	profiles := netbird.NewProfileService(client, profileStore, netbird.NewProfileConnector(manager, netbird.ExecRunner{}, cfg.DaemonAddr, cfg.CommandTimeout))
 	status := netbird.NewStatusService(client, manager, version)
 	peers := netbird.NewPeerService(client)
 	networks := netbird.NewNetworkService(client)
-	logs := api.NewLogReader(filepath.Join(cfg.PackageVar, "netbird-fnos-api.log"), filepath.Join(cfg.PackageVar, "netbird", "daemon-bootstrap.log"), filepath.Join(cfg.PackageVar, "netbird", "daemon.log"))
+	logs := api.NewLogReader(filepath.Join(cfg.PackageVar, "logs", "netbird-fnos-api.log"), filepath.Join(cfg.PackageVar, "logs", "daemon-bootstrap.log"), filepath.Join(cfg.PackageVar, "logs", "daemon.log"))
 	sso := netbird.NewSSOService(client)
-	handler := api.NewHandler(logger, client, manager, lifecycle, profiles, status, peers, networks, logs, sso, api.BuildInfo{Version: version, Commit: commit, BuildTime: buildTime})
+	handler := api.NewHandler(logger, client, manager, nil, profiles, status, peers, networks, logs, sso, api.BuildInfo{Version: version, Commit: commit, BuildTime: buildTime})
 	if cfg.WebRoot != "" {
 		handler = api.WithStaticFiles(handler, cfg.GatewayPrefix, cfg.WebRoot)
 	}
