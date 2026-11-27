@@ -1,6 +1,6 @@
-# Vendored fnos-ui
+# Vendored Left FNUI
 
-Normal development and production builds use `lib/` offline, without a sibling checkout or Git server. This snapshot was explicitly built from the user's authorized `outputs/fnos-ui` Git snapshot at commit `9714830b97ef8e73533934af534793f76625e3ba`, package version 0.1.0. `SOURCE.json` records a SHA-256 digest of the exact build inputs, the complete MIT license and generated files; it identifies content even when the selected source is not a Git repository. The MIT license is copied into `dist/licenses/fnos-ui-MIT.txt` and then into `app/www/licenses/` by the standard FPK frontend target.
+Normal development and production builds use `lib/` offline, without a sibling checkout or Git server. This snapshot was explicitly built from Left FNUI (`left-fnui`, formerly fnos-ui) at commit `552237b16e20ae13a23655b18ac3bd7657abf1e7`, package version 0.1.0. The directory remains `vendor/fnos-ui` so existing imports stay valid. NetBird itself stays version 0.3.3. `SOURCE.json` records a SHA-256 digest of the exact build inputs, the complete MIT license and generated files; it identifies content even when the selected source is not a Git repository. The MIT license is copied into `dist/licenses/fnos-ui-MIT.txt` and then into `app/www/licenses/` by the standard FPK frontend target.
 
 Updates are explicit, never automatic. Choose the intended upstream source and review the target first:
 
