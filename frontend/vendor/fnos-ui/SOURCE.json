@@ -1,7 +1,7 @@
 {
-  "name": "fnos-ui",
+  "name": "left-fnui",
   "version": "0.1.0",
-  "sourceSha256": "aef61f58b4b708f2f26a1534bba3270370966b785c930f173261839cab11178f",
+  "sourceSha256": "3b733dff6a1090ffed5efe9ec23202bb3bd271711401bc716ca65f32c0a5fba5",
   "licenseSha256": "a20fc757ade94ed64749029c2eceafb7135df45d19b34c66d137b079d2d9f42f",
   "builtSha256": {
     "index.js": "5712aec0455245364e21a78a3e18d52541b4618ac02b9a173c43d0982c829ef5",
