@@ -54,4 +54,10 @@ a.router-link-exact-active {
   box-shadow: 0 1px 4px #1018280d;
 }
 a.router-link-exact-active span { color: var(--fn-primary); }
+@media (max-width: 700px) {
+  aside { width: 100%; min-height: 0; padding: 12px; border-right: 0; border-bottom: 1px solid var(--fn-border); }
+  .brand { padding: 0 8px 10px; }
+  nav { display: flex; overflow-x: auto; }
+  a { flex: 0 0 auto; padding: 9px 11px; }
+}
 </style>

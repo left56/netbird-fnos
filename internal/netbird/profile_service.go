@@ -3,10 +3,13 @@ package netbird
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
-	"path/filepath"
+	"reflect"
 	"strings"
 )
+
+var ErrProfilesUnavailable = errors.New("profile daemon unavailable")
 
 type ProfileRuntime struct {
 	Active    bool `json:"active"`
@@ -45,20 +48,34 @@ type ProfileCLI interface {
 	Disconnect(context.Context) error
 }
 type ProfileService struct {
-	cli   ProfileCLI
-	store *ProfileConfigStore
+	cli       ProfileCLI
+	store     *ProfileConfigStore
+	connector interface {
+		ConnectProfile(context.Context, string, ProfileSettings) error
+	}
 }
 
-func NewProfileService(cli ProfileCLI, store *ProfileConfigStore) *ProfileService {
-	return &ProfileService{cli, store}
+func NewProfileService(cli ProfileCLI, store *ProfileConfigStore, connectors ...interface {
+	ConnectProfile(context.Context, string, ProfileSettings) error
+}) *ProfileService {
+	s := &ProfileService{cli: cli, store: store}
+	if len(connectors) > 0 {
+		s.connector = connectors[0]
+	}
+	return s
+}
+
+func validManagementURL(value string) bool {
+	if value == "" {
+		return true
+	}
+	u, err := url.Parse(value)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil && u.Fragment == "" && u.RawQuery == ""
 }
 func (s *ProfileService) List(ctx context.Context) ([]ProfileDetail, error) {
 	ps, e := s.cli.Profiles(ctx)
 	if e != nil {
-		return []ProfileDetail{s.defaultFallback()}, nil
-	}
-	if len(ps) == 0 {
-		return []ProfileDetail{s.defaultFallback()}, nil
+		return nil, ErrProfilesUnavailable
 	}
 	out := make([]ProfileDetail, 0, len(ps))
 	for _, p := range ps {
@@ -73,31 +90,14 @@ func (s *ProfileService) List(ctx context.Context) ([]ProfileDetail, error) {
 func (s *ProfileService) Get(ctx context.Context, id string) (ProfileDetail, error) {
 	ps, e := s.cli.Profiles(ctx)
 	if e != nil {
-		if id == "default" {
-			return s.defaultFallback(), nil
-		}
-		return ProfileDetail{}, e
+		return ProfileDetail{}, ErrProfilesUnavailable
 	}
 	for _, p := range ps {
 		if p.ID == id {
 			return s.detail(p)
 		}
 	}
-	if id == "default" {
-		return s.defaultFallback(), nil
-	}
 	return ProfileDetail{}, os.ErrNotExist
-}
-func (s *ProfileService) defaultFallback() ProfileDetail {
-	c, e := s.store.Get("default")
-	if e != nil {
-		c = ProfileSettings{Name: "default"}
-	}
-	if c.Name == "" {
-		c.Name = "default"
-	}
-	p := Profile{ID: "default", Name: c.Name, Default: true, Active: true}
-	return ProfileDetail{Metadata: p, Config: c, Runtime: ProfileRuntime{Active: true}, Source: "config-fallback", Capabilities: Capabilities{Profiles: true}}
 }
 func (s *ProfileService) detail(p Profile) (ProfileDetail, error) {
 	c, e := s.store.Get(p.ID)
@@ -125,12 +125,22 @@ func (s *ProfileService) Create(ctx context.Context, in ProfileCreate) (ProfileD
 	if in.Config.ManagementURL == "" {
 		in.Config.ManagementURL = in.ManagementURL
 	}
+	if in.PresharedKey != "" {
+		return ProfileDetail{}, errors.New("preshared key is not supported")
+	}
+	if !validManagementURL(in.Config.ManagementURL) {
+		return ProfileDetail{}, errors.New("invalid management URL")
+	}
+	supported := ProfileSettings{ManagementURL: in.Config.ManagementURL, Name: in.Config.Name}
+	if !reflect.DeepEqual(in.Config, supported) {
+		return ProfileDetail{}, errors.New("unsupported profile setting")
+	}
 	if in.SetupKey != "" && !in.ConnectAfterCreate {
 		return ProfileDetail{}, errors.New("setup key requires connecting after creation")
 	}
 	all, e := s.cli.Profiles(ctx)
 	if e != nil {
-		return ProfileDetail{}, e
+		return ProfileDetail{}, ErrProfilesUnavailable
 	}
 	for _, p := range all {
 		if strings.EqualFold(p.Name, in.Name) {
@@ -142,7 +152,7 @@ func (s *ProfileService) Create(ctx context.Context, in ProfileCreate) (ProfileD
 	}
 	all, e = s.cli.Profiles(ctx)
 	if e != nil {
-		return ProfileDetail{}, e
+		return ProfileDetail{}, ErrProfilesUnavailable
 	}
 	var p Profile
 	for _, v := range all {
@@ -157,11 +167,7 @@ func (s *ProfileService) Create(ctx context.Context, in ProfileCreate) (ProfileD
 	if e = s.store.Put(p.ID, in.Config); e != nil {
 		return ProfileDetail{}, e
 	}
-	if in.PresharedKey != "" {
-		if e = s.setSecret(p.ID, "preshared-key", in.PresharedKey); e != nil {
-			return ProfileDetail{}, e
-		}
-	}
+
 	if in.SelectAfterCreate {
 		if e = s.Select(ctx, p.ID); e != nil {
 			return ProfileDetail{}, e
@@ -173,7 +179,15 @@ func (s *ProfileService) Create(ctx context.Context, in ProfileCreate) (ProfileD
 				return ProfileDetail{}, e
 			}
 		}
-		if e = s.cli.Connect(ctx, ConnectOptions{ManagementURL: in.Config.ManagementURL, SetupKey: in.SetupKey}); e != nil {
+		if in.SetupKey == "" && in.Config.ManagementURL != "" {
+			if s.connector == nil {
+				return ProfileDetail{}, errors.New("profile settings cannot be applied")
+			}
+			e = s.connector.ConnectProfile(ctx, p.ID, in.Config)
+		} else {
+			e = s.cli.Connect(ctx, ConnectOptions{ManagementURL: in.Config.ManagementURL, SetupKey: in.SetupKey})
+		}
+		if e != nil {
 			return ProfileDetail{}, e
 		}
 	}
@@ -184,6 +198,16 @@ func (s *ProfileService) Update(ctx context.Context, id string, in ProfileUpdate
 	if e != nil {
 		return nil, e
 	}
+	if !validManagementURL(in.Config.ManagementURL) || (old.Config.ManagementURL != "" && in.Config.ManagementURL == "") {
+		return nil, errors.New("invalid management URL")
+	}
+	allowed := old.Config
+	allowed.ManagementURL = in.Config.ManagementURL
+	allowed.SetupKeyConfigured = in.Config.SetupKeyConfigured
+	allowed.PresharedKeyConfigured = in.Config.PresharedKeyConfigured
+	if !reflect.DeepEqual(allowed, in.Config) {
+		return nil, errors.New("unsupported profile setting")
+	}
 	in.Config.SetupKeyConfigured = old.Config.SetupKeyConfigured
 	in.Config.PresharedKeyConfigured = old.Config.PresharedKeyConfigured
 	if in.Config.Name == "" {
@@ -193,20 +217,10 @@ func (s *ProfileService) Update(ctx context.Context, id string, in ProfileUpdate
 		return nil, e
 	}
 	changed := []string{}
-	restart := []string{}
-	if old.Config.InterfaceName != in.Config.InterfaceName {
-		changed = append(changed, "interfaceName")
-		restart = append(restart, "interfaceName")
+	if old.Config.ManagementURL != in.Config.ManagementURL {
+		changed = append(changed, "managementURL")
 	}
-	if old.Config.InterfacePort != in.Config.InterfacePort {
-		changed = append(changed, "interfacePort")
-		restart = append(restart, "interfacePort")
-	}
-	if old.Config.MTU != in.Config.MTU {
-		changed = append(changed, "mtu")
-		restart = append(restart, "mtu")
-	}
-	return map[string]any{"changedFields": changed, "restartRequired": len(restart) > 0, "restartRequiredFields": restart}, nil
+	return map[string]any{"changedFields": changed, "restartRequired": len(changed) > 0, "restartRequiredFields": changed}, nil
 }
 func (s *ProfileService) Select(ctx context.Context, id string) error {
 	return s.cli.SelectProfile(ctx, id)
@@ -220,6 +234,15 @@ func (s *ProfileService) Connect(ctx context.Context, id string) error {
 		if e = s.Select(ctx, id); e != nil {
 			return e
 		}
+	}
+	if d.Runtime.Connected {
+		return errors.New("profile is already connected")
+	}
+	if d.Config.ManagementURL != "" {
+		if s.connector == nil {
+			return errors.New("profile settings cannot be applied")
+		}
+		return s.connector.ConnectProfile(ctx, id, d.Config)
 	}
 	return s.cli.Connect(ctx, ConnectOptions{})
 }
@@ -250,22 +273,10 @@ func (s *ProfileService) Delete(ctx context.Context, id string) error {
 	return s.cli.RemoveProfile(ctx, id)
 }
 func (s *ProfileService) SetSecret(id, kind, value string) error {
-	if value == "" {
-		return nil
-	}
-	return s.setSecret(id, kind, value)
-}
-func (s *ProfileService) setSecret(id, kind, value string) error {
-	if !safeProfileID(id) || (kind != "setup-key" && kind != "preshared-key") {
-		return errors.New("invalid secret")
-	}
-	if e := os.MkdirAll(filepath.Join(s.store.root, "secrets"), 0700); e != nil {
-		return e
-	}
-	return os.WriteFile(filepath.Join(s.store.root, "secrets", id+"."+kind), []byte(value), 0600)
+	return errors.New("persisting profile secrets is not supported")
 }
 func (s *ProfileService) ClearSecret(id, kind string) error {
-	return os.Remove(filepath.Join(s.store.root, "secrets", id+"."+kind))
+	return errors.New("persisting profile secrets is not supported")
 }
 func first(a, b string) string {
 	if a != "" {

@@ -1,0 +1,13 @@
+{
+  "name": "fnos-ui",
+  "version": "0.1.0",
+  "sourceSha256": "aef61f58b4b708f2f26a1534bba3270370966b785c930f173261839cab11178f",
+  "licenseSha256": "a20fc757ade94ed64749029c2eceafb7135df45d19b34c66d137b079d2d9f42f",
+  "builtSha256": {
+    "index.js": "5712aec0455245364e21a78a3e18d52541b4618ac02b9a173c43d0982c829ef5",
+    "index.d.ts": "998c00b0666a428cf6e08310b1ae4dbb433a430064a49065cdf99cc4235c7b5a",
+    "components.d.ts": "ddc4f774780cb08a5ac2f0174dadc248aea706a6ab1ab6f837439f4b261ef968",
+    "extra-components.d.ts": "204090c836f049b877593cf280005d9a5a180f343cebd4ea101ab328b302d8c1",
+    "style.css": "13a76717747d4b7ed355f349573f1b36ff114825cb799eff5eb86d8e92a2ce32"
+  }
+}

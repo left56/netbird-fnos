@@ -58,6 +58,85 @@ func TestDaemonJSONClientUsesPrivateStatusRPC(t *testing.T) {
 	}
 }
 
+func TestWaitSSOAllowsUserAuthorizationBeyondCommandTimeout(t *testing.T) {
+	socket := daemonTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/WaitSSOLogin") {
+			time.Sleep(100 * time.Millisecond)
+		}
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	client, err := NewDaemonJSONClient("unix://"+socket, 30*time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := client.WaitSSO(ctx, "code"); err != nil {
+		t.Fatalf("authorization should outlast ordinary command timeout: %v", err)
+	}
+}
+
+func TestBeginSSOAllowsExistingManagementURL(t *testing.T) {
+	socket := daemonTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/Login") {
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+		_, _ = w.Write([]byte(`{"needsSSOLogin":true,"userCode":"code","verificationURIComplete":"https://example.com/login"}`))
+	}))
+	client, err := NewDaemonJSONClient("unix://"+socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.BeginSSO(context.Background(), ""); err != nil {
+		t.Fatalf("SSO should use existing management URL: %v", err)
+	}
+}
+
+func TestConnectStopsWhenLoginRequiresSSO(t *testing.T) {
+	calledUp := false
+	socket := daemonTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/Up") {
+			calledUp = true
+		}
+		_, _ = w.Write([]byte(`{"needsSSOLogin":true}`))
+	}))
+	client, err := NewDaemonJSONClient("unix://"+socket, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Connect(context.Background(), ConnectOptions{ManagementURL: "https://example.com"}); err == nil {
+		t.Fatal("expected SSO required error")
+	}
+	if calledUp {
+		t.Fatal("Up must not run before SSO completes")
+	}
+}
+
+func TestProfilesOfficialJSONAndProtoFieldNames(t *testing.T) {
+	for _, field := range []string{"isActive", "is_active"} {
+		t.Run(field, func(t *testing.T) {
+			socket := daemonTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/daemon.DaemonService/ListProfiles":
+					_, _ = io.WriteString(w, `{"profiles":[{"id":"abc123","name":"work","`+field+`":true},{"id":"default","name":"renamed"}]}`)
+				case "/daemon.DaemonService/Status":
+					_, _ = io.WriteString(w, `{"fullStatus":{"managementState":{"connected":true}}}`)
+				default:
+					t.Errorf("unexpected RPC: %s", r.URL.Path)
+				}
+			}))
+			client, err := NewDaemonJSONClient("unix://"+socket, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			profiles, err := client.Profiles(context.Background())
+			if err != nil || len(profiles) != 2 || !profiles[0].Active || !profiles[0].Connected || !profiles[1].Default {
+				t.Fatalf("profiles = %#v, error = %v", profiles, err)
+			}
+		})
+	}
+}
+
 func TestDaemonJSONClientRejectsNonUnixAddress(t *testing.T) {
 	if _, err := NewDaemonJSONClient("tcp://127.0.0.1:8080", time.Second); err == nil {
 		t.Fatal("TCP daemon gateway must not be accepted")

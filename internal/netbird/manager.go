@@ -61,11 +61,6 @@ func NewBinaryManager(pkgvar, appdest string, runner Runner, timeout time.Durati
 }
 func (m *BinaryManager) Path(ctx context.Context) string { return m.Resolve(ctx).Path }
 func (m *BinaryManager) Resolve(ctx context.Context) Binary {
-	if p := m.linkTarget("current"); p != "" {
-		if b, err := m.inspect(ctx, p, Managed); err == nil {
-			return b
-		}
-	}
 	if b, err := m.inspect(ctx, m.bundled, Bundled); err == nil {
 		return b
 	}

@@ -2,6 +2,8 @@ package netbird
 
 import (
 	"context"
+	"errors"
+	"os"
 	"testing"
 )
 
@@ -33,14 +35,26 @@ func TestProfileListFallsBackWhenWrapperConfigIsMissing(t *testing.T) {
 	}
 }
 
-func TestProfileListReturnsDefaultWhenCLIIsUnavailable(t *testing.T) {
-	svc := NewProfileService(profileServiceFake{err: context.DeadlineExceeded}, NewProfileConfigStore(t.TempDir()))
-	profiles, err := svc.List(context.Background())
-	if err != nil {
-		t.Fatal(err)
+func TestProfileReadFailureDoesNotInventDefault(t *testing.T) {
+	svc := NewProfileService(profileServiceFake{err: errors.New("setup_key=secret invalid")}, NewProfileConfigStore(t.TempDir()))
+	if profiles, err := svc.List(context.Background()); !errors.Is(err, ErrProfilesUnavailable) || profiles != nil {
+		t.Fatalf("list: %#v %v", profiles, err)
 	}
-	if len(profiles) != 1 || !profiles[0].Metadata.Default || profiles[0].Source != "config-fallback" {
-		t.Fatalf("unexpected fallback: %#v", profiles)
+	for _, id := range []string{"default", "other"} {
+		if _, err := svc.Get(context.Background(), id); !errors.Is(err, ErrProfilesUnavailable) {
+			t.Fatalf("get %s: %v", id, err)
+		}
+	}
+}
+
+func TestEmptyProfileListDoesNotInventDefault(t *testing.T) {
+	svc := NewProfileService(profileServiceFake{}, NewProfileConfigStore(t.TempDir()))
+	profiles, err := svc.List(context.Background())
+	if err != nil || len(profiles) != 0 {
+		t.Fatalf("list: %#v %v", profiles, err)
+	}
+	if _, err := svc.Get(context.Background(), "default"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("get: %v", err)
 	}
 }
 

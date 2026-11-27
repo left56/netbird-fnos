@@ -29,6 +29,8 @@ p {
 }
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
+@media (max-width: 600px) { header { align-items: flex-start; flex-direction: column; } }
 </style>

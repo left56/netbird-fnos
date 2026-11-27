@@ -1,25 +1,17 @@
 <script setup lang="ts">
-defineProps<{ modelValue?: string }>();
-defineEmits(["update:modelValue"]);
+import { computed } from 'vue';
+import { createElement } from 'react';
+import { Select } from '../../vendor/fnos-ui/lib/index.js';
+import ReactBridge from './ReactBridge.vue';
+const props = defineProps<{ modelValue?: string; options: { value: string; label: string }[] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+const reactProps = computed(() => ({
+  value: props.modelValue,
+  onChange: (event: { target: HTMLSelectElement }) => emit('update:modelValue', event.target.value),
+  children: props.options.map(option => createElement('option', { key: option.value, value: option.value }, option.label)),
+}));
 </script>
-<template>
-  <select
-    class="select"
-    :value="modelValue"
-    @change="
-      $emit('update:modelValue', ($event.target as HTMLSelectElement).value)
-    "
-  >
-    <slot />
-  </select>
-</template>
+<template><ReactBridge :component="Select" :react-props="reactProps" class="select" /></template>
 <style scoped>
-.select {
-  width: 100%;
-  height: var(--fn-control);
-  padding: 0 10px;
-  border: 1px solid var(--fn-border);
-  border-radius: 9px;
-  background: #fff;
-}
+:deep(.fn-select-field), :deep(.select) { width: 100%; }
 </style>

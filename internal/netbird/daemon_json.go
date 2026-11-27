@@ -38,6 +38,10 @@ func NewDaemonJSONClient(address string, timeout time.Duration) (*DaemonJSONClie
 func (c *DaemonJSONClient) call(ctx context.Context, method string, request any, response any) error {
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	return c.callWithContext(ctx, method, request, response)
+}
+
+func (c *DaemonJSONClient) callWithContext(ctx context.Context, method string, request any, response any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -136,8 +140,14 @@ func (c *DaemonJSONClient) Connect(ctx context.Context, options ConnectOptions) 
 			return errors.New("invalid connection settings")
 		}
 		login := map[string]any{"setupKey": options.SetupKey, "managementUrl": options.ManagementURL, "serverSSHAllowed": options.AllowServerSSH, "blockInbound": options.BlockInbound, "blockLanAccess": options.BlockLANAccess, "disableAutoConnect": options.DisableAutoConnect, "disableClientRoutes": options.DisableClientRoutes}
-		if err := c.call(ctx, "Login", login, &map[string]any{}); err != nil {
+		var result struct {
+			NeedsSSO bool `json:"needsSSOLogin"`
+		}
+		if err := c.call(ctx, "Login", login, &result); err != nil {
 			return err
+		}
+		if result.NeedsSSO {
+			return errors.New("NetBird requires SSO authentication")
 		}
 	}
 	return c.call(ctx, "Up", map[string]any{}, &map[string]any{})
@@ -146,7 +156,7 @@ func (c *DaemonJSONClient) Disconnect(ctx context.Context) error {
 	return c.call(ctx, "Down", map[string]any{}, &map[string]any{})
 }
 func (c *DaemonJSONClient) BeginSSO(ctx context.Context, managementURL string) (SSOLogin, error) {
-	if !safeValue(managementURL) {
+	if managementURL != "" && !safeValue(managementURL) {
 		return SSOLogin{}, errors.New("invalid management URL")
 	}
 	var out struct {
@@ -166,7 +176,10 @@ func (c *DaemonJSONClient) WaitSSO(ctx context.Context, code string) error {
 	if !safeSecret(code) || code == "" {
 		return errors.New("invalid SSO code")
 	}
-	if err := c.call(ctx, "WaitSSOLogin", map[string]any{"userCode": code}, &map[string]any{}); err != nil {
+	// User authorization can take much longer than ordinary daemon requests.
+	waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	defer cancel()
+	if err := c.callWithContext(waitCtx, "WaitSSOLogin", map[string]any{"userCode": code}, &map[string]any{}); err != nil {
 		return err
 	}
 	return c.call(ctx, "Up", map[string]any{}, &map[string]any{})
@@ -175,9 +188,10 @@ func (c *DaemonJSONClient) WaitSSO(ctx context.Context, code string) error {
 func (c *DaemonJSONClient) Profiles(ctx context.Context) ([]Profile, error) {
 	var out struct {
 		Profiles []struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Active bool   `json:"isActive"`
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Active      bool   `json:"isActive"`
+			ActiveProto bool   `json:"is_active"`
 		} `json:"profiles"`
 	}
 	if err := c.call(ctx, "ListProfiles", map[string]any{}, &out); err != nil {
@@ -186,7 +200,8 @@ func (c *DaemonJSONClient) Profiles(ctx context.Context) ([]Profile, error) {
 	status := c.Status(ctx)
 	result := make([]Profile, 0, len(out.Profiles))
 	for _, p := range out.Profiles {
-		result = append(result, Profile{ID: p.ID, Name: p.Name, Active: p.Active, Default: strings.EqualFold(p.Name, "default"), Connected: p.Active && status.Connected})
+		active := p.Active || p.ActiveProto
+		result = append(result, Profile{ID: p.ID, Name: p.Name, Active: active, Default: p.ID == "default", Connected: active && status.Connected})
 	}
 	return result, nil
 }

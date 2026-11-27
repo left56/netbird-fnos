@@ -1,6 +1,7 @@
 package netbird
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -35,8 +36,61 @@ type ProfileSettings struct {
 type ProfileConfigStore struct{ root string }
 
 func NewProfileConfigStore(pkgvar string) *ProfileConfigStore {
-	return &ProfileConfigStore{root: filepath.Join(pkgvar, "netbird", "profiles")}
+	return &ProfileConfigStore{root: filepath.Join(pkgvar, "profile-settings")}
 }
+
+// MigrateLegacySettings moves only files recognizable as wrapper settings.
+// NetBird also scans the old directory, so unrecognized files must stay there.
+func (s *ProfileConfigStore) MigrateLegacySettings(pkgvar string) error {
+	old := filepath.Join(pkgvar, "netbird", "profiles")
+	entries, err := os.ReadDir(old)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || filepath.Ext(name) != ".json" {
+			continue
+		}
+		path := filepath.Join(old, name)
+		raw, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrPermission) {
+			continue // Unreadable files cannot be identified safely.
+		}
+		if err != nil {
+			return err
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			continue
+		}
+		// Put writes all three keys. NetBird's own config uses different keys.
+		if fields["name"] == nil || fields["interfacePort"] == nil || fields["setupKeyConfigured"] == nil || fields["PrivateKey"] != nil {
+			continue
+		}
+		if err := os.MkdirAll(s.root, 0700); err != nil {
+			return err
+		}
+		dest := filepath.Join(s.root, name)
+		if err := os.Link(path, dest); err != nil {
+			if !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			existing, readErr := os.ReadFile(dest)
+			if readErr != nil || !bytes.Equal(existing, raw) {
+				return errors.New("conflicting legacy profile settings")
+			}
+		}
+		if err := os.Remove(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *ProfileConfigStore) Get(id string) (ProfileSettings, error) {
 	if !safeProfileID(id) {
 		return ProfileSettings{}, errors.New("invalid profile id")

@@ -7,3 +7,5 @@ frontend/tsconfig.tsbuildinfo
 app/bin/netbird-fnos-api
 app/www/*
 !app/www/.gitkeep
+.alma-snapshots
+/node_modules/
